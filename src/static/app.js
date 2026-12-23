@@ -3,15 +3,95 @@ document.addEventListener("DOMContentLoaded", () => {
   const activitySelect = document.getElementById("activity");
   const signupForm = document.getElementById("signup-form");
   const messageDiv = document.getElementById("message");
+  const signupContainer = document.getElementById("signup-container");
+  const menuButton = document.getElementById("teacher-menu-button");
+  const menu = document.getElementById("teacher-menu");
+  const showLogin = document.getElementById("show-login");
+  const logout = document.getElementById("logout");
+  const dialog = document.getElementById("login-dialog");
+  const loginForm = document.getElementById("login-form");
+  const loginError = document.getElementById("login-error");
+  let isTeacher = false;
+
+  function escapeHtml(value) {
+    const element = document.createElement("span");
+    element.textContent = value;
+    return element.innerHTML.replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+
+  function setTeacherStatus(authenticated) {
+    isTeacher = authenticated;
+    signupContainer.classList.toggle("hidden", !authenticated);
+    showLogin.classList.toggle("hidden", authenticated);
+    logout.classList.toggle("hidden", !authenticated);
+  }
+
+  function sessionExpired() {
+    setTeacherStatus(false);
+    fetchActivities();
+    loginError.textContent = "Your session expired. Please log in again.";
+    loginError.classList.remove("hidden");
+    dialog.showModal();
+  }
+
+  menuButton.addEventListener("click", () => {
+    menu.classList.toggle("hidden");
+    menuButton.setAttribute("aria-expanded", String(!menu.classList.contains("hidden")));
+  });
+  showLogin.addEventListener("click", () => {
+    menu.classList.add("hidden");
+    menuButton.setAttribute("aria-expanded", "false");
+    loginError.classList.add("hidden");
+    dialog.showModal();
+  });
+  document.getElementById("cancel-login").addEventListener("click", () => dialog.close());
+  loginForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    try {
+      const response = await fetch("/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: document.getElementById("username").value,
+          password: document.getElementById("password").value,
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.detail || "Login failed");
+      setTeacherStatus(true);
+      loginForm.reset();
+      dialog.close();
+      await fetchActivities();
+    } catch (error) {
+      loginError.textContent = error.message;
+      loginError.classList.remove("hidden");
+    }
+  });
+  logout.addEventListener("click", async () => {
+    try {
+      const response = await fetch("/auth/logout", { method: "POST" });
+      if (!response.ok) throw new Error("Logout failed");
+      setTeacherStatus(false);
+      menu.classList.add("hidden");
+      menuButton.setAttribute("aria-expanded", "false");
+      await fetchActivities();
+    } catch (error) {
+      messageDiv.textContent = error.message;
+      messageDiv.className = "error";
+      signupContainer.classList.remove("hidden");
+    }
+  });
 
   // Function to fetch activities from API
   async function fetchActivities() {
     try {
       const response = await fetch("/activities");
+      if (!response.ok) throw new Error("Failed to load activities");
       const activities = await response.json();
 
       // Clear loading message
       activitiesList.innerHTML = "";
+      activitySelect.innerHTML = '<option value="">-- Select an activity --</option>';
 
       // Populate activities list
       Object.entries(activities).forEach(([name, details]) => {
@@ -30,7 +110,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 ${details.participants
                   .map(
                     (email) =>
-                      `<li><span class="participant-email">${email}</span><button class="delete-btn" data-activity="${name}" data-email="${email}">❌</button></li>`
+                      `<li><span class="participant-email">${escapeHtml(email)}</span>${isTeacher ? `<button class="delete-btn" data-activity="${escapeHtml(name)}" data-email="${escapeHtml(email)}" aria-label="Unregister ${escapeHtml(email)}">❌</button>` : ""}</li>`
                   )
                   .join("")}
               </ul>
@@ -38,9 +118,9 @@ document.addEventListener("DOMContentLoaded", () => {
             : `<p><em>No participants yet</em></p>`;
 
         activityCard.innerHTML = `
-          <h4>${name}</h4>
-          <p>${details.description}</p>
-          <p><strong>Schedule:</strong> ${details.schedule}</p>
+          <h4>${escapeHtml(name)}</h4>
+          <p>${escapeHtml(details.description)}</p>
+          <p><strong>Schedule:</strong> ${escapeHtml(details.schedule)}</p>
           <p><strong>Availability:</strong> ${spotsLeft} spots left</p>
           <div class="participants-container">
             ${participantsHTML}
@@ -85,6 +165,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
       const result = await response.json();
 
+      if (response.status === 401) {
+        sessionExpired();
+        return;
+      }
       if (response.ok) {
         messageDiv.textContent = result.message;
         messageDiv.className = "success";
@@ -129,6 +213,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
       const result = await response.json();
 
+      if (response.status === 401) {
+        sessionExpired();
+        return;
+      }
       if (response.ok) {
         messageDiv.textContent = result.message;
         messageDiv.className = "success";
@@ -156,5 +244,18 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   // Initialize app
-  fetchActivities();
+  async function initialize() {
+    try {
+      const response = await fetch("/auth/session");
+      if (!response.ok) throw new Error("Unable to check teacher login status");
+      const result = await response.json();
+      setTeacherStatus(result.authenticated);
+    } catch (error) {
+      loginError.textContent = "Unable to check teacher login status. Please refresh.";
+      loginError.classList.remove("hidden");
+      console.error(error);
+    }
+    await fetchActivities();
+  }
+  initialize();
 });
